@@ -1,228 +1,218 @@
+// PlayerMovement
 using System;
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 
 public class PlayerMovement : MonoBehaviour
 {
     [Header("Assignables")]
-    [Tooltip("this is a reference to the MainCamera object, not the parent of it.")]
+    //Assignables
     public Transform playerCam;
-    [Tooltip("reference to orientation object, needed for moving forward and not up or something.")]
     public Transform orientation;
-    [Tooltip("LayerMask for ground layer, important because otherwise the collision detection wont know what ground is")]
+    private Collider playerCollider;
+    public Rigidbody rb;
+
+    [Space(10)]
+
     public LayerMask whatIsGround;
-    private Rigidbody rb;
+    public LayerMask whatIsWallrunnable;
 
-    [Header("Rotation and look")]
-    private float xRotation;
-    [Tooltip("mouse/look sensitivity")]
+    [Header("MovementSettings")]
+    //Movement Settings 
     public float sensitivity = 50f;
-    private float sensMultiplier = 1.5f;
+    public float moveSpeed = 4500f;
+    public float walkSpeed = 20f;
+    public float runSpeed = 10f;
+    public bool grounded;
+    public bool onWall;
 
-    [Header("Movement")]
-    [Tooltip("additive force amount. every physics update that forward is pressed, this force (multiplied by 1/tickrate) will be added to the player.")]
-    public float moveSpeed = 4500;
-    [Tooltip("maximum local velocity before input is cancelled")]
-    public float maxSpeed = 20;
-    [Tooltip("normal countermovement when not crouching.")]
-    public float counterMovement = 0.175f;
-    private float threshold = 0.01f;
-    [Tooltip("the maximum angle the ground can have relative to the players up direction.")]
-    public float maxSlopeAngle = 35f;
-    private Vector3 crouchScale = new Vector3(1, 0.5f, 1);
-    private Vector3 playerScale;
-    [Tooltip("forward force for when a crouch is started.")]
-    public float slideForce = 400;
-    [Tooltip("countermovement when sliding. this doesnt work the same way as normal countermovement.")]
-    public float slideCounterMovement = 0.2f;
-    private bool readyToJump = true;
-    private float jumpCooldown = 0.25f;
-    [Tooltip("this determines the jump force but is also applied when jumping off of walls, if you decrease it, you may end up being able to walljump and then get back onto the wall leading to infinite height.")]
-    public float jumpForce = 550f;
-    float x, y;
-    bool jumping;
-    private Vector3 normalVector = Vector3.up;
-
-    [Header("Wallrunning")]
+    //Private Floats
+    private float wallRunGravity = 1f;
+    private float maxSlopeAngle = 35f;
+    private float wallRunRotation;
+    private float slideSlowdown = 0.2f;
     private float actualWallRotation;
     private float wallRotationVel;
-    private Vector3 wallNormalVector;
-    [Tooltip("when wallrunning, an upwards force is constantly applied to negate gravity by about half (at default), increasing this value will lead to more upwards force and decreasing will lead to less upwards force.")]
-    public float wallRunGravity = 1;
-    [Tooltip("when a wallrun is started, an upwards force is applied, this describes that force.")]
-    public float initialForce = 20f;
-    [Tooltip("float to choose how much force is applied outwards when ending a wallrun. this should always be greater than Jump Force")]
-    public float escapeForce = 600f;
-    private float wallRunRotation;
-    [Tooltip("how much you want to rotate the camera sideways while wallrunning")]
-    public float wallRunRotateAmount = 10f;
-    [Tooltip("a bool to check if the player is wallrunning because thats kinda necessary.")]
-    public bool isWallRunning;
-    [Tooltip("a bool to determine whether or not to actually allow wallrunning.")]
-    public bool useWallrunning = true;
+    private float desiredX;
+    private float xRotation;
+    private float sensMultiplier = 1f;
+    private float jumpCooldown = 0.25f;
+    private float jumpForce = 550f;
+    private float x;
+    private float y;
+    private float vel;
 
-    [Header("Collisions")]
-    [Tooltip("a bool to check if the player is on the ground.")]
-    public bool grounded;
-    [Tooltip("a bool to check if the player is currently crouching.")]
-    public bool crouching;
+    //Private bools
+    private bool readyToJump;
+    private bool jumping;
+    private bool sprinting;
+    private bool crouching;
+    private bool wallRunning;
+    private bool cancelling;
+    private bool readyToWallrun = true;
+    private bool airborne;
+    private bool onGround;
     private bool surfing;
     private bool cancellingGrounded;
-    private bool cancellingSurf;
     private bool cancellingWall;
-    private bool onWall;
-    private bool cancelling;
+    private bool cancellingSurf;
 
+    //Private Vector3's
+    private Vector3 grapplePoint;
+    private Vector3 normalVector;
+    private Vector3 wallNormalVector;
+    private Vector3 wallRunPos;
+    private Vector3 previousLookdir;
+
+    //Private int
+    private int nw;
+
+    //Instance
     public static PlayerMovement Instance { get; private set; }
 
-    void Awake()
+    private void Awake()
     {
-
         Instance = this;
-
         rb = GetComponent<Rigidbody>();
-
-        //Create a physic material with no friction to allow for wallrunning and smooth movement not being dependant
-        //and smooth movement not being dependant on the in-built unity physics engine, apart from collisions.
-        PhysicMaterial mat = new PhysicMaterial("tempMat");
-
-        mat.bounceCombine = PhysicMaterialCombine.Average;
-
-        mat.bounciness = 0;
-
-        mat.frictionCombine = PhysicMaterialCombine.Minimum;
-
-        mat.staticFriction = 0;
-        mat.dynamicFriction = 0;
-
-        gameObject.GetComponent<Collider>().material = mat;
     }
 
-    void Start()
+    private void Start()
     {
-        playerScale = transform.localScale;
+        playerCollider = GetComponent<Collider>();
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
         readyToJump = true;
         wallNormalVector = Vector3.up;
     }
 
+    private void LateUpdate()
+    {
+        //For wallrunning
+        WallRunning();
+    }
 
     private void FixedUpdate()
     {
+        //For moving
         Movement();
     }
 
     private void Update()
     {
+        //Input
         MyInput();
+        //Looking around
         Look();
     }
 
-    private void LateUpdate()
-    {
-        //call the wallrunning Function
-        WallRunning();
-        WallRunRotate();
-    }
-
-    private void WallRunRotate()
-    {
-        FindWallRunRotation();
-        float num = 12f;
-        actualWallRotation = Mathf.SmoothDamp(actualWallRotation, wallRunRotation, ref wallRotationVel, num * Time.deltaTime);
-        playerCam.localRotation = Quaternion.Euler(playerCam.rotation.eulerAngles.x, playerCam.rotation.eulerAngles.y, actualWallRotation);
-    }
-
-    /// <summary>
-    /// Find user input. Should put this in its own class but im lazy
-    /// </summary>
+    //Player input
     private void MyInput()
     {
         x = Input.GetAxisRaw("Horizontal");
         y = Input.GetAxisRaw("Vertical");
         jumping = Input.GetButton("Jump");
-        crouching = Input.GetKey(KeyCode.LeftControl);
-
-        //Crouching
-        if (Input.GetKeyDown(KeyCode.LeftControl))
+        crouching = Input.GetKey(KeyCode.LeftShift);
+        if (Input.GetKeyDown(KeyCode.LeftShift))
+        {
             StartCrouch();
-        if (Input.GetKeyUp(KeyCode.LeftControl))
+        }
+        if (Input.GetKeyUp(KeyCode.LeftShift))
+        {
             StopCrouch();
+        }
     }
 
+    //Scale player down
     private void StartCrouch()
     {
-        transform.localScale = crouchScale;
-        transform.position = new Vector3(transform.position.x, transform.position.y - 0.5f, transform.position.z);
-        if (rb.velocity.magnitude > 0.2f && grounded)
+        float num = 400f;
+        base.transform.localScale = new Vector3(1f, 0.5f, 1f);
+        base.transform.position = new Vector3(base.transform.position.x, base.transform.position.y - 0.5f, base.transform.position.z);
+        if (rb.velocity.magnitude > 0.1f && grounded)
         {
-            if (grounded)
-            {
-                rb.AddForce(orientation.transform.forward * slideForce);
-            }
+            rb.AddForce(orientation.transform.forward * num);
         }
     }
 
+    //Scale player to original size
     private void StopCrouch()
     {
-        transform.localScale = playerScale;
-        transform.position = new Vector3(transform.position.x, transform.position.y + 0.5f, transform.position.z);
+        base.transform.localScale = new Vector3(1f, 1.5f, 1f);
+        base.transform.position = new Vector3(base.transform.position.x, base.transform.position.y + 0.5f, base.transform.position.z);
     }
 
+    //Moving around with WASD
     private void Movement()
     {
-        //Extra gravity
-        rb.AddForce(Vector3.down * Time.deltaTime * 10);
-
-        //Find actual velocity relative to where player is looking
+        rb.AddForce(Vector3.down * Time.deltaTime * 10f);
         Vector2 mag = FindVelRelativeToLook();
-        float xMag = mag.x, yMag = mag.y;
-
-        //Counteract sliding and sloppy movement
+        float num = mag.x;
+        float num2 = mag.y;
         CounterMovement(x, y, mag);
-
-        //If holding jump && ready to jump, then jump
-        if (readyToJump && jumping) Jump();
-
-        //Set max speed
-        float maxSpeed = this.maxSpeed;
-
-        //If sliding down a ramp, add force down so player stays grounded and also builds speed
+        if (readyToJump && jumping)
+        {
+            Jump();
+        }
+        float num3 = walkSpeed;
+        if (sprinting)
+        {
+            num3 = runSpeed;
+        }
         if (crouching && grounded && readyToJump)
         {
-            rb.AddForce(Vector3.down * Time.deltaTime * 3000);
+            rb.AddForce(Vector3.down * Time.deltaTime * 3000f);
             return;
         }
-
-        //If speed is larger than maxspeed, cancel out the input so you don't go over max speed
-        if (x > 0 && xMag > maxSpeed) x = 0;
-        if (x < 0 && xMag < -maxSpeed) x = 0;
-        if (y > 0 && yMag > maxSpeed) y = 0;
-        if (y < 0 && yMag < -maxSpeed) y = 0;
-
-        //Some multipliers
-        float multiplier = 1f, multiplierV = 1f;
-
-        // Movement in air
+        if (x > 0f && num > num3)
+        {
+            x = 0f;
+        }
+        if (x < 0f && num < 0f - num3)
+        {
+            x = 0f;
+        }
+        if (y > 0f && num2 > num3)
+        {
+            y = 0f;
+        }
+        if (y < 0f && num2 < 0f - num3)
+        {
+            y = 0f;
+        }
+        float num4 = 1f;
+        float num5 = 1f;
         if (!grounded)
         {
-            multiplier = 0.5f;
-            multiplierV = 0.5f;
+            num4 = 0.5f;
+            num5 = 0.5f;
         }
-
-        // Movement while sliding
-        if (grounded && crouching) multiplierV = 0f;
-
-        //Apply forces to move player
-        rb.AddForce(orientation.transform.forward * y * moveSpeed * Time.deltaTime * multiplier * multiplierV);
-        rb.AddForce(orientation.transform.right * x * moveSpeed * Time.deltaTime * multiplier);
+        if (grounded && crouching)
+        {
+            num5 = 0f;
+        }
+        if (wallRunning)
+        {
+            num5 = 0.3f;
+            num4 = 0.3f;
+        }
+        if (surfing)
+        {
+            num4 = 0.7f;
+            num5 = 0.3f;
+        }
+        rb.AddForce(orientation.transform.forward * y * moveSpeed * Time.deltaTime * num4 * num5);
+        rb.AddForce(orientation.transform.right * x * moveSpeed * Time.deltaTime * num4);
     }
 
+    //Ready to jump again
+    private void ResetJump()
+    {
+        readyToJump = true;
+    }
+
+    //Player go fly
     private void Jump()
     {
-        if ((grounded || isWallRunning || surfing) && readyToJump)
+        if ((grounded || wallRunning || surfing) && readyToJump)
         {
             MonoBehaviour.print("jumping");
             Vector3 velocity = rb.velocity;
@@ -237,97 +227,75 @@ public class PlayerMovement : MonoBehaviour
             {
                 rb.velocity = new Vector3(velocity.x, velocity.y / 2f, velocity.z);
             }
-            if (isWallRunning)
+            if (wallRunning)
             {
                 rb.AddForce(wallNormalVector * jumpForce * 3f);
             }
             Invoke("ResetJump", jumpCooldown);
-            if (isWallRunning)
+            if (wallRunning)
             {
-                isWallRunning = false;
+                wallRunning = false;
             }
         }
     }
 
-    private void ResetJump()
-    {
-        readyToJump = true;
-    }
-
-    private float desiredX;
+    //Looking around by using your mouse
     private void Look()
     {
-        float mouseX = Input.GetAxis("Mouse X") * sensitivity * Time.fixedDeltaTime * sensMultiplier;
-        float mouseY = Input.GetAxis("Mouse Y") * sensitivity * Time.fixedDeltaTime * sensMultiplier;
-
-        //Find current look rotation
-        Vector3 rot = playerCam.transform.localRotation.eulerAngles;
-        desiredX = rot.y + mouseX;
-
-        //Rotate, and also make sure we dont over- or under-rotate.
-        xRotation -= mouseY;
-        float clamp = 89.5f;
-        xRotation = Mathf.Clamp(xRotation, -clamp, clamp);
-
-        //Perform the rotations
-        playerCam.transform.localRotation = Quaternion.Euler(xRotation, desiredX, 0);
-        orientation.transform.localRotation = Quaternion.Euler(0, desiredX, 0);
+        float num = Input.GetAxis("Mouse X") * sensitivity * Time.fixedDeltaTime * sensMultiplier;
+        float num2 = Input.GetAxis("Mouse Y") * sensitivity * Time.fixedDeltaTime * sensMultiplier;
+        desiredX = playerCam.transform.localRotation.eulerAngles.y + num;
+        xRotation -= num2;
+        xRotation = Mathf.Clamp(xRotation, -90f, 90f);
+        FindWallRunRotation();
+        actualWallRotation = Mathf.SmoothDamp(actualWallRotation, wallRunRotation, ref wallRotationVel, 0.2f);
+        playerCam.transform.localRotation = Quaternion.Euler(xRotation, desiredX, actualWallRotation);
+        orientation.transform.localRotation = Quaternion.Euler(0f, desiredX, 0f);
     }
 
+    //Make the player movement feel good 
     private void CounterMovement(float x, float y, Vector2 mag)
     {
-        if (!grounded || jumping) return;
-
-        //Slow down sliding
-        if (crouching)
+        if (!grounded || jumping)
         {
-            rb.AddForce(moveSpeed * Time.deltaTime * -rb.velocity.normalized * slideCounterMovement);
             return;
         }
-
-        //Counter movement
-        if (Math.Abs(mag.x) > threshold && Math.Abs(x) < 0.05f || (mag.x < -threshold && x > 0) || (mag.x > threshold && x < 0))
+        float num = 0.16f;
+        float num2 = 0.01f;
+        if (crouching)
         {
-            rb.AddForce(moveSpeed * orientation.transform.right * Time.deltaTime * -mag.x * counterMovement);
+            rb.AddForce(moveSpeed * Time.deltaTime * -rb.velocity.normalized * slideSlowdown);
+            return;
         }
-        if (Math.Abs(mag.y) > threshold && Math.Abs(y) < 0.05f || (mag.y < -threshold && y > 0) || (mag.y > threshold && y < 0))
+        if ((Math.Abs(mag.x) > num2 && Math.Abs(x) < 0.05f) || (mag.x < 0f - num2 && x > 0f) || (mag.x > num2 && x < 0f))
         {
-            rb.AddForce(moveSpeed * orientation.transform.forward * Time.deltaTime * -mag.y * counterMovement);
+            rb.AddForce(moveSpeed * orientation.transform.right * Time.deltaTime * (0f - mag.x) * num);
         }
-
-        //Limit diagonal running. This will also cause a full stop if sliding fast and un-crouching, so not optimal.
-        if (Mathf.Sqrt((Mathf.Pow(rb.velocity.x, 2) + Mathf.Pow(rb.velocity.z, 2))) > maxSpeed)
+        if ((Math.Abs(mag.y) > num2 && Math.Abs(y) < 0.05f) || (mag.y < 0f - num2 && y > 0f) || (mag.y > num2 && y < 0f))
         {
-            float fallspeed = rb.velocity.y;
-            Vector3 n = rb.velocity.normalized * maxSpeed;
-            rb.velocity = new Vector3(n.x, fallspeed, n.z);
+            rb.AddForce(moveSpeed * orientation.transform.forward * Time.deltaTime * (0f - mag.y) * num);
+        }
+        if (Mathf.Sqrt(Mathf.Pow(rb.velocity.x, 2f) + Mathf.Pow(rb.velocity.z, 2f)) > walkSpeed)
+        {
+            float num3 = rb.velocity.y;
+            Vector3 vector = rb.velocity.normalized * walkSpeed;
+            rb.velocity = new Vector3(vector.x, num3, vector.z);
         }
     }
 
-    /// <summary>
-    /// Find the velocity relative to where the player is looking
-    /// Useful for vectors calculations regarding movement and limiting movement
-    /// </summary>
-    /// <returns></returns>
     public Vector2 FindVelRelativeToLook()
     {
-        float lookAngle = orientation.transform.eulerAngles.y;
-        float moveAngle = Mathf.Atan2(rb.velocity.x, rb.velocity.z) * Mathf.Rad2Deg;
-
-        float u = Mathf.DeltaAngle(lookAngle, moveAngle);
-        float v = 90 - u;
-
-        float magnitue = rb.velocity.magnitude;
-        float yMag = magnitue * Mathf.Cos(u * Mathf.Deg2Rad);
-        float xMag = magnitue * Mathf.Cos(v * Mathf.Deg2Rad);
-
-        return new Vector2(xMag, yMag);
+        float current = orientation.transform.eulerAngles.y;
+        float target = Mathf.Atan2(rb.velocity.x, rb.velocity.z) * 57.29578f;
+        float num = Mathf.DeltaAngle(current, target);
+        float num2 = 90f - num;
+        float magnitude = rb.velocity.magnitude;
+        return new Vector2(y: magnitude * Mathf.Cos(num * ((float)Math.PI / 180f)), x: magnitude * Mathf.Cos(num2 * ((float)Math.PI / 180f)));
     }
-    //a lot of math (dont touch)
+
     private void FindWallRunRotation()
     {
-
-        if (!isWallRunning)
+        if (!wallRunning)
         {
             wallRunRotation = 0f;
             return;
@@ -354,8 +322,8 @@ public class PlayerMovement : MonoBehaviour
         }
         num = Vector3.SignedAngle(new Vector3(0f, 0f, 1f), wallNormalVector, Vector3.up);
         float num2 = Mathf.DeltaAngle(current, num);
-        wallRunRotation = (0f - num2 / 90f) * wallRunRotateAmount;
-        if (!useWallrunning)
+        wallRunRotation = (0f - num2 / 90f) * 15f;
+        if (!readyToWallrun)
         {
             return;
         }
@@ -372,6 +340,28 @@ public class PlayerMovement : MonoBehaviour
         {
             cancelling = false;
             CancelInvoke("CancelWallrun");
+        }
+    }
+
+    private void CancelWallrun()
+    {
+        MonoBehaviour.print("cancelled");
+        Invoke("GetReadyToWallrun", 0.1f);
+        rb.AddForce(wallNormalVector * 600f);
+        readyToWallrun = false;
+    }
+
+    private void GetReadyToWallrun()
+    {
+        readyToWallrun = true;
+    }
+
+    private void WallRunning()
+    {
+        if (wallRunning)
+        {
+            rb.AddForce(-wallNormalVector * Time.deltaTime * moveSpeed);
+            rb.AddForce(Vector3.up * Time.deltaTime * rb.mass * 100f * wallRunGravity);
         }
     }
 
@@ -392,7 +382,7 @@ public class PlayerMovement : MonoBehaviour
 
     private bool IsWall(Vector3 v)
     {
-        return Math.Abs(90f - Vector3.Angle(Vector3.up, v)) < 0.05f;
+        return Math.Abs(90f - Vector3.Angle(Vector3.up, v)) < 0.1f;
     }
 
     private bool IsRoof(Vector3 v)
@@ -400,9 +390,21 @@ public class PlayerMovement : MonoBehaviour
         return v.y == -1f;
     }
 
-    /// <summary>
-    /// Handle ground detection
-    /// </summary>
+    private void StartWallRun(Vector3 normal)
+    {
+        if (!grounded && readyToWallrun)
+        {
+            wallNormalVector = normal;
+            float num = 20f;
+            if (!wallRunning)
+            {
+                rb.velocity = new Vector3(rb.velocity.x, 0f, rb.velocity.z);
+                rb.AddForce(Vector3.up * num, ForceMode.Impulse);
+            }
+            wallRunning = true;
+        }
+    }
+
     private void OnCollisionStay(Collision other)
     {
         int layer = other.gameObject.layer;
@@ -415,16 +417,16 @@ public class PlayerMovement : MonoBehaviour
             Vector3 normal = other.contacts[i].normal;
             if (IsFloor(normal))
             {
-                if (isWallRunning)
+                if (wallRunning)
                 {
-                    isWallRunning = false;
+                    wallRunning = false;
                 }
                 grounded = true;
                 normalVector = normal;
                 cancellingGrounded = false;
                 CancelInvoke("StopGrounded");
             }
-            if (IsWall(normal) && (layer == (int)whatIsGround || (int)whatIsGround == -1 || layer == LayerMask.NameToLayer("Ground") || layer == LayerMask.NameToLayer("ground"))) //seriously what is this
+            if (IsWall(normal) && layer == LayerMask.NameToLayer("Ground"))
             {
                 StartWallRun(normal);
                 onWall = true;
@@ -465,7 +467,7 @@ public class PlayerMovement : MonoBehaviour
     private void StopWall()
     {
         onWall = false;
-        isWallRunning = false;
+        wallRunning = false;
     }
 
     private void StopSurf()
@@ -473,40 +475,33 @@ public class PlayerMovement : MonoBehaviour
         surfing = false;
     }
 
-    //wallrunning functions
-    private void CancelWallrun()
+    public Vector3 GetVelocity()
     {
-        //for when we want to stop wallrunning
-        MonoBehaviour.print("cancelled wallrun");
-        Invoke("GetReadyToWallrun", 0.1f);
-        rb.AddForce(wallNormalVector * escapeForce);
-        isWallRunning = false;
+        return rb.velocity;
     }
 
-    private void StartWallRun(Vector3 normal)
+    public float GetFallSpeed()
     {
-        MonoBehaviour.print("wallrunning");
-        //cancels all y momentum and then applies an upwards force.
-        if (!grounded && useWallrunning)
-        {
-            wallNormalVector = normal;
-            if (!isWallRunning)
-            {
-                rb.velocity = new Vector3(rb.velocity.x, 0f, rb.velocity.z);
-                rb.AddForce(Vector3.up * initialForce, ForceMode.Impulse);
-            }
-            isWallRunning = true;
-        }
+        return rb.velocity.y;
     }
 
-    private void WallRunning()
+    public Collider GetPlayerCollider()
     {
-        //checks if the wallrunning bool is set to true and if it is then applies
-        //a force to counter gravity enough to make it feel like wallrunning
-        if (isWallRunning)
-        {
-            rb.AddForce(-wallNormalVector * Time.deltaTime * moveSpeed);
-            rb.AddForce(Vector3.up * Time.deltaTime * rb.mass * wallRunGravity * -Physics.gravity.y * 0.4f);
-        }
+        return playerCollider;
+    }
+
+    public Transform GetPlayerCamTransform()
+    {
+        return playerCam.transform;
+    }
+
+    public bool IsCrouching()
+    {
+        return crouching;
+    }
+
+    public Rigidbody GetRb()
+    {
+        return rb;
     }
 }
