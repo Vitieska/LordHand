@@ -1,22 +1,32 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 
 public class RestorationManager : MonoBehaviour
 {
-    public GameObject fracturedObject; // O objeto que tem o Prefracture
-    public string fragmentRootNameSuffix = "Fragments"; // o mesmo nome usado no Prefracture.cs
+    public GameObject fracturedObject;
+    public string fragmentRootNameSuffix = "Fragments";
 
-    void Start()
+    private bool restorerAdded = false;
+
+    void Update()
     {
-        string rootName = fracturedObject.name + fragmentRootNameSuffix;
-        Transform fragmentRoot = fracturedObject.transform.parent.Find(rootName);
-
-        if (fragmentRoot != null)
+        if (!restorerAdded && fracturedObject != null)
         {
-            var restorer = fragmentRoot.gameObject.AddComponent<Restorer>();
-            restorer.originalObject = fracturedObject;
-            restorer.fragmentRoot = fragmentRoot.gameObject;
+            string rootName = fracturedObject.name + fragmentRootNameSuffix;
+            Transform fragmentRoot = fracturedObject.transform.parent.Find(rootName);
+
+            if (fragmentRoot != null)
+            {
+                var restorer = fragmentRoot.gameObject.AddComponent<Restorer>();
+                restorer.originalObject = fracturedObject;
+                restorer.fragmentRoot = fragmentRoot.gameObject;
+
+                restorerAdded = true; // garante que só adiciona uma vez
+            }
         }
+    }
+
+    public void ResetRestorerFlag()
+    {
+        restorerAdded = false;
     }
 }

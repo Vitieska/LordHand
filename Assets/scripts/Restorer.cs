@@ -1,5 +1,6 @@
-using System.Collections;
+﻿using System.Collections;
 using UnityEngine;
+using static Prefracture;
 
 public class Restorer : MonoBehaviour
 {
@@ -55,10 +56,19 @@ public class Restorer : MonoBehaviour
 
     private void FinalizeRestore()
     {
+        var fractureManager = originalObject.GetComponent<FractureManager>();
+        if (fractureManager != null)
+            fractureManager.RestoreOriginal();
+
         originalObject.SetActive(true);
+
         if (fragmentRoot != null)
-        {
             Destroy(fragmentRoot);
-        }
+
+        // 🔁 Permite que RestorationManager adicione novamente quando quebrar outra vez
+        var restorationManager = originalObject.GetComponent<RestorationManager>();
+        if (restorationManager != null)
+            restorationManager.SendMessage("ResetRestorerFlag", SendMessageOptions.DontRequireReceiver);
     }
+
 }
